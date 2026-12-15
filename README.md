@@ -8,9 +8,21 @@
 
 | 文件 | 作用 |
 |---|---|
-| `rebrand.patch` | 659 KB，把上游品牌换成 `DSH Pocket` / `com.dshpocket.app`（691 处，161 文件） |
+| `rebrand.patch` | 3.4 MB（含二进制），把上游品牌换成 `DSH Pocket` / `com.dshpocket.app`：691 处文案 + 73 个图标资产 |
 | `.github/workflows/ios-unsigned.yml` | GitHub macOS runner 上拉源码 → 打补丁 → `flutter build ios --release --no-codesign` → 出未签名 IPA |
-| `scripts/brand.py` | 补丁的生成工具，上游升级后重新跑它 |
+| `scripts/brand.py` | 文案/包名换皮，补丁的生成工具 |
+| `scripts/make_icons.py` | 生成图标：iOS 4 套 1024 AppIcon + 4 张 512 LaunchIcon；Android 5 密度 × 4 主题 × 3 形态 |
+| `scripts/apply_icons.py` | 把图标资产装进上游工作树，并改写 Android 渐变背景与 themed-icon 矢量 |
+
+## 图标
+
+图形是「口袋里探出的鲸尾」，四个主题各一套（深海蓝 / 霜白 / 墨黑 / 夜紫），与上游的主题切换机制对齐：
+
+```powershell
+python scripts\make_icons.py                        # 生成 icons/
+python scripts\apply_icons.py --src <上游工作树>
+```
+
 
 ## 出包
 
