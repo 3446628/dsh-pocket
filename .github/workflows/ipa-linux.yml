@@ -1,0 +1,104 @@
+name: ipa-linux
+
+# Produces the DSH Pocket unsigned iOS IPA on a Linux runner.
+#
+# Why not macOS: an .ipa built from source needs Xcode, and hosted macOS job
+# assignment is currently unobtainable for this account (macos-* jobs sit in
+# `queued` with no runner while ubuntu/windows get one in seconds; macos-14 is
+# rejected outright with "configuration 'macos-14-arm64-us-default' is not
+# supported"). The same bytes can be produced without Xcode by rebranding the
+# tracked upstream unsigned build, which is what tooling/ios/pocket_ipa.py does.
+# The macOS job in ios-unsigned.yml stays as the compile path for when hosted
+# macOS capacity becomes available again.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: version label used in the artifact name
+        required: false
+        default: "2.0.0"
+      upstream_url:
+        description: upstream unsigned IPA (https)
+        required: false
+        default: "https://github.com/ccch1mneyyy/dsh-Go/releases/download/v2.0.0/dsh-go-2.0.0-ios-unsigned.ipa"
+      upstream_sha256:
+        description: sha256 pin for the upstream IPA (empty = trust, warn only)
+        required: false
+        default: "5939a808315089fc1c048f65c41f3d489d5f262571b52844a7bcadb4e24ab0cd"
+  push:
+    branches: [main]
+    paths:
+      - "tooling/ios/pocket_ipa.py"
+      - "tooling/ios/branding/**"
+      - ".github/workflows/ipa-linux.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipa-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow
+        run: python -m pip install --no-cache-dir --disable-pip-version-check "pillow==11.3.0"
+
+      - name: Resolve inputs
+        id: inputs
+        env:
+          IN_VERSION: ${{ inputs.version }}
+          IN_URL: ${{ inputs.upstream_url }}
+          IN_SHA: ${{ inputs.upstream_sha256 }}
+        run: |
+          echo "version=${IN_VERSION:-2.0.0}" >> "$GITHUB_OUTPUT"
+          echo "url=${IN_URL:-https://github.com/ccch1mneyyy/dsh-Go/releases/download/v2.0.0/dsh-go-2.0.0-ios-unsigned.ipa}" >> "$GITHUB_OUTPUT"
+          echo "sha=${IN_SHA:-5939a808315089fc1c048f65c41f3d489d5f262571b52844a7bcadb4e24ab0cd}" >> "$GITHUB_OUTPUT"
+
+      - name: Build IPA
+        env:
+          VERSION: ${{ steps.inputs.outputs.version }}
+          UPSTREAM_URL: ${{ steps.inputs.outputs.url }}
+          UPSTREAM_SHA: ${{ steps.inputs.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          python tooling/ios/pocket_ipa.py \
+            --upstream-url "$UPSTREAM_URL" \
+            --upstream-sha256 "$UPSTREAM_SHA" \
+            --icon tooling/ios/branding/AppIcon-1024.png \
+            --out "dist/DSH-Pocket-${VERSION}-unsigned.ipa" \
+            --report dist/audit.json | tee dist/build.log
+          test -s "dist/DSH-Pocket-${VERSION}-unsigned.ipa"
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum *.ipa | tee SHA256.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DSH-Pocket-unsigned-ipa
+          path: |
+            dist/*.ipa
+            dist/audit.json
+            dist/SHA256.txt
+            dist/build.log
+          if-no-files-found: error
+          retention-days: 14
