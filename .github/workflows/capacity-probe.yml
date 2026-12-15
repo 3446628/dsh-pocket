@@ -4,11 +4,19 @@ on:
   workflow_dispatch:
 
 jobs:
+  linux-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: acquired
+        run: |
+          echo "ubuntu control job started"
+          uname -a
   probe:
     strategy:
       fail-fast: false
       matrix:
-        label: [macos-13, macos-14, macos-15, macos-15-intel, macos-26]
+        label: [macos-13, macos-15, macos-15-intel, macos-26]
     runs-on: ${{ matrix.label }}
     timeout-minutes: 12
     steps:
@@ -16,4 +24,3 @@ jobs:
         run: |
           echo "label=${{ matrix.label }}"
           sw_vers
-          xcodebuild -version || true
