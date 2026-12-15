@@ -1,0 +1,11 @@
+name: probe2
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/probe2.yml"]
+jobs:
+  maclatest:
+    runs-on: macos-latest
+    steps:
+      - run: sw_vers
