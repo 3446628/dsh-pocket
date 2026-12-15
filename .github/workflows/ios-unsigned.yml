@@ -1,0 +1,140 @@
+name: ios-unsigned
+
+# 这个仓库只放「补丁 + 构建脚本」，不存上游源码：
+#   checkout 本仓库（几十 KB）→ 下载上游源码 tarball → 打上 rebrand.patch → 出未签名 IPA
+# 优点：push 秒完成；上游更新时只改 UPSTREAM_SHA 重生成补丁即可。
+
+on:
+  workflow_dispatch:
+    inputs:
+      flutter_version:
+        description: 'Flutter 版本'
+        required: false
+        default: '3.47.7'
+      upstream_sha:
+        description: '上游 commit（留空用下方 env 里的固定值）'
+        required: false
+        default: ''
+  push:
+    tags: ['v*']
+
+env:
+  UPSTREAM_REPO: ccch1mneyyy/dsh-Go
+  # 换皮补丁对应的上游基线，改这里要同时重新生成 rebrand.patch
+  UPSTREAM_SHA: 1d00824abdc13aaec5f3e96c2fbe6e873042e27c
+  FLUTTER_VERSION: ${{ inputs.flutter_version || '3.47.7' }}
+  IPA_NAME: dsh-pocket-unsigned
+
+jobs:
+  build:
+    # macos-26 带 Xcode 26（上游核对表按 26 做的）。
+    # 看不到该标签就换成 macos-15，并删掉下面的 Select Xcode 步骤。
+    runs-on: macos-26
+    timeout-minutes: 240
+    steps:
+      - name: Checkout (patch only)
+        uses: actions/checkout@v4
+
+      - name: Resolve upstream ref
+        run: |
+          set -euo pipefail
+          SHA="${{ inputs.upstream_sha || env.UPSTREAM_SHA }}"
+          echo "UPSTREAM_SHA=$SHA" >> "$GITHUB_ENV"
+          echo "using upstream $UPSTREAM_REPO @ $SHA"
+
+      - name: Fetch upstream source
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/src"
+          curl -fsSL --retry 5 --retry-delay 3 \
+            -o "$RUNNER_TEMP/upstream.tgz" \
+            "https://codeload.github.com/$UPSTREAM_REPO/tar.gz/$UPSTREAM_SHA"
+          echo "tarball: $(du -h "$RUNNER_TEMP/upstream.tgz" | cut -f1)"
+          tar xzf "$RUNNER_TEMP/upstream.tgz" -C "$RUNNER_TEMP/src" --strip-components=1
+          echo "SRC=$RUNNER_TEMP/src" >> "$GITHUB_ENV"
+          ls "$RUNNER_TEMP/src" | head -20
+
+      - name: Apply rebrand patch
+        run: |
+          set -euo pipefail
+          cd "$SRC"
+          git init -q .
+          git apply -p1 --whitespace=nowarn "$GITHUB_WORKSPACE/rebrand.patch"
+          echo "--- 校验换皮结果"
+          grep -o "DSH Pocket" app/lib/l10n/app_zh.arb | wc -l
+          grep -c "com.dshpocket.app" app/ios/Runner/Info.plist
+          if grep -q "DSH Go" app/lib/l10n/app_zh.arb; then
+            echo "::error::rebrand 未完全生效，app_zh.arb 仍有 DSH Go"
+            exit 1
+          fi
+          echo "patch applied cleanly"
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          sw_vers
+          python3 --version
+
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          if [ -d /Applications/Xcode_26.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.app
+          else
+            echo "Xcode_26.app not found; keeping the runner default"
+          fi
+          xcodebuild -version
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Flutter doctor
+        run: flutter doctor -v
+
+      - name: Prepare iOS engine
+        working-directory: ${{ env.SRC }}
+        env:
+          PYTHON: python3
+        run: |
+          set -euo pipefail
+          chmod +x tooling/ios/prepare-engine.sh
+          tooling/ios/prepare-engine.sh
+
+      - name: Resolve dependencies
+        working-directory: ${{ env.SRC }}/app
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter gen-l10n || true
+
+      - name: Build (unsigned)
+        working-directory: ${{ env.SRC }}/app
+        run: |
+          set -euo pipefail
+          flutter build ios --release --no-codesign
+          ls -la build/ios/iphoneos/
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_DIR="$SRC/app/build/ios/iphoneos"
+          test -d "$APP_DIR/Runner.app"
+          rm -rf "$APP_DIR/Payload"
+          mkdir -p "$APP_DIR/Payload"
+          cp -R "$APP_DIR/Runner.app" "$APP_DIR/Payload/"
+          ( cd "$APP_DIR" && zip -qry "$GITHUB_WORKSPACE/${IPA_NAME}.ipa" Payload )
+          echo "IPA: $(du -h "$GITHUB_WORKSPACE/${IPA_NAME}.ipa" | cut -f1)"
+          echo "--- 包内扩展（自签失败时先裁掉这些）"
+          find "$APP_DIR/Runner.app/PlugIns" -maxdepth 1 -name '*.appex' -print 2>/dev/null || true
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.IPA_NAME }}
+          path: ${{ env.IPA_NAME }}.ipa
+          if-no-files-found: error
+          retention-days: 14
