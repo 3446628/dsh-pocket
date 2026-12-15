@@ -1,0 +1,19 @@
+name: capacity-probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [macos-13, macos-14, macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 12
+    steps:
+      - name: acquired
+        run: |
+          echo "label=${{ matrix.label }}"
+          sw_vers
+          xcodebuild -version || true
