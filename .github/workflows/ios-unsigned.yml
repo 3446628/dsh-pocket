@@ -127,8 +127,23 @@ jobs:
       - name: Build (unsigned)
         working-directory: ${{ env.SRC }}/app
         run: |
-          set -euo pipefail
-          flutter build ios --release --no-codesign
+          set -o pipefail
+          # Xcode 26 refuses the signing-disabled flutter wrapper when the bundle
+          # carries app extensions; keep the full log so a failure is diagnosable.
+          if flutter build ios --release --no-codesign --verbose 2>&1 | tee "$GITHUB_WORKSPACE/flutter-build.log" | tail -n 80; then
+            echo "flutter build ios --no-codesign succeeded"
+          else
+            echo "::warning::flutter wrapper failed, retrying with xcodebuild and signing hard-disabled"
+            flutter build ios --release --no-codesign --config-only
+            cd ios
+            xcodebuild -workspace Runner.xcworkspace -scheme Runner \
+              -configuration Release -sdk iphoneos -destination generic/platform=iOS \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+              CODE_SIGN_ENTITLEMENTS="" EXPANDED_CODE_SIGN_IDENTITY="" \
+              PROVISIONING_PROFILE_SPECIFIER="" \
+              build 2>&1 | tee "$GITHUB_WORKSPACE/xcodebuild.log" | tail -n 120
+            cd ..
+          fi
           ls -la build/ios/iphoneos/
 
       - name: Package unsigned IPA
@@ -143,6 +158,17 @@ jobs:
           echo "IPA: $(du -h "$GITHUB_WORKSPACE/${IPA_NAME}.ipa" | cut -f1)"
           echo "--- 包内扩展（自签失败时先裁掉这些）"
           find "$APP_DIR/Runner.app/PlugIns" -maxdepth 1 -name '*.appex' -print 2>/dev/null || true
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            flutter-build.log
+            xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
